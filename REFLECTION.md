@@ -25,6 +25,3 @@ This module extended the calculator API into a full BREAD (Browse, Read, Edit, A
 
 5. **A Trivy false positive.** After the upgrades, Trivy still reported a setuptools CVE even though setuptools wasn't installed. The finding came from pip's own bundled package list (`pip/_vendor/bom.cdx.json`), and the vulnerable code isn't part of what pip ships. I excluded that one file in the workflow with `skip-files` rather than lowering the scan's severity threshold.
 
-## What I would do differently
-
-I would pin and scan dependencies from the start of the project instead of upgrading everything at the end; doing it at once meant several unrelated breakages surfaced together. I would also add Playwright browser tests for the full BREAD flow so the front end is covered by CI, not just the API.
