@@ -262,7 +262,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!response.ok) {
         if (response.status === 401) {
           localStorage.clear();
-          window.location.href = '/login';
+          window.location.href = '/login?reason=session_expired';
           return;
         }
         
@@ -347,7 +347,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (!response.ok) {
                 if (response.status === 401) {
                   localStorage.clear();
-                  window.location.href = '/login';
+                  window.location.href = '/login?reason=session_expired';
                   return;
                 }
                 throw new Error('Failed to delete calculation');

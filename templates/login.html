@@ -9,7 +9,7 @@
       Welcome Back
     </h2>
     <p class="mt-2 text-center text-sm text-gray-600">
-      Sign in to access your account
+      Sign in to access your account. We'll email you a code to confirm it's you.
     </p>
   </div>
 
@@ -63,11 +63,6 @@
             </label>
           </div>
 
-          <div class="text-sm">
-            <a href="#" class="font-medium text-blue-700 hover:text-blue-800">
-              Forgot password?
-            </a>
-          </div>
         </div>
 
         <div>
@@ -78,7 +73,50 @@
         </div>
       </form>
 
-      <div class="mt-6">
+      <!-- Step 2: emailed one-time code -->
+      <form id="otpForm" class="hidden space-y-6" novalidate>
+        <div class="text-center">
+          <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-100">
+            <svg class="h-6 w-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
+            </svg>
+          </div>
+          <h3 class="mt-3 text-lg font-semibold text-gray-800">Check your email</h3>
+          <p class="mt-1 text-sm text-gray-600">
+            We sent a verification code to <span id="otpEmailHint" class="font-medium text-gray-800"></span>.
+          </p>
+          <p id="otpExpiry" class="mt-1 text-xs text-gray-500"></p>
+        </div>
+
+        <div>
+          <label for="otp" class="block text-sm font-medium text-gray-700">Verification code</label>
+          <div class="mt-1">
+            <input type="text" id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code"
+                   maxlength="6" pattern="[0-9]{6}" placeholder="123456" required
+                   class="appearance-none block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-center text-2xl tracking-[0.5em] font-mono placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+          </div>
+          <p id="otpFieldError" class="hidden mt-1 text-xs text-red-600">Enter the 6-digit code from the email.</p>
+        </div>
+
+        <div>
+          <button type="submit" id="verifyOtpBtn"
+                  class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors duration-200 disabled:opacity-60">
+            Verify and sign in
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between text-sm">
+          <button type="button" id="backToLogin" class="font-medium text-gray-600 hover:text-gray-800">
+            &larr; Use a different account
+          </button>
+          <button type="button" id="resendOtpBtn" disabled
+                  class="font-medium text-blue-700 hover:text-blue-800 disabled:text-gray-400 disabled:cursor-not-allowed">
+            Resend code
+          </button>
+        </div>
+      </form>
+
+      <div id="registerPrompt" class="mt-6">
         <div class="relative">
           <div class="absolute inset-0 flex items-center">
             <div class="w-full border-t border-gray-300"></div>
@@ -102,27 +140,35 @@
 </div>
 
 <script>
-// Wait for DOM to be fully loaded
+// Two-step sign in:
+//   1. POST /auth/login with username + password -> { challenge_id, email_hint, ... }
+//   2. POST /auth/verify-otp with challenge_id + emailed code -> tokens
 document.addEventListener('DOMContentLoaded', function() {
-    // Get form and alert elements
     const form = document.getElementById('loginForm');
+    const otpForm = document.getElementById('otpForm');
+    const otpInput = document.getElementById('otp');
+    const otpFieldError = document.getElementById('otpFieldError');
+    const otpEmailHint = document.getElementById('otpEmailHint');
+    const otpExpiry = document.getElementById('otpExpiry');
+    const verifyBtn = document.getElementById('verifyOtpBtn');
+    const resendBtn = document.getElementById('resendOtpBtn');
+    const backBtn = document.getElementById('backToLogin');
+    const registerPrompt = document.getElementById('registerPrompt');
     const errorAlert = document.getElementById('errorAlert');
     const errorMessage = document.getElementById('errorMessage');
     const successAlert = document.getElementById('successAlert');
     const successMessage = document.getElementById('successMessage');
 
-    // Verify elements exist
-    if (!form || !errorAlert || !errorMessage || !successAlert || !successMessage) {
-        console.error('Required elements not found');
-        return;
-    }
+    const spinner = '<svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>';
+
+    let challengeId = null;
+    let resendTimer = null;
+    let expiryTimer = null;
 
     function showError(message) {
         errorMessage.textContent = message;
         errorAlert.classList.remove('hidden');
         successAlert.classList.add('hidden');
-        
-        // Scroll to the error message if it's not visible
         errorAlert.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -130,9 +176,26 @@ document.addEventListener('DOMContentLoaded', function() {
         successMessage.textContent = message;
         successAlert.classList.remove('hidden');
         errorAlert.classList.add('hidden');
-        
-        // Scroll to the success message if it's not visible
         successAlert.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function clearAlerts() {
+        errorAlert.classList.add('hidden');
+        successAlert.classList.add('hidden');
+    }
+
+    // Already signed in? Go straight to the dashboard.
+    if (localStorage.getItem('access_token')) {
+        window.location.href = '/dashboard';
+        return;
+    }
+
+    // Messages passed from other pages (e.g. after a password change).
+    const reason = new URLSearchParams(window.location.search).get('reason');
+    if (reason === 'password_changed') {
+        showSuccess('Password changed. Please sign in with your new password.');
+    } else if (reason === 'session_expired') {
+        showError('Your session has expired. Please sign in again.');
     }
 
     function storeTokens(tokenData) {
@@ -143,51 +206,106 @@ document.addEventListener('DOMContentLoaded', function() {
         localStorage.setItem('username', tokenData.username);
     }
 
-    // Handle form submission
+    function startResendCountdown(seconds) {
+        clearInterval(resendTimer);
+        let remaining = Math.max(0, seconds);
+        const tick = () => {
+            if (remaining <= 0) {
+                clearInterval(resendTimer);
+                resendBtn.disabled = false;
+                resendBtn.textContent = 'Resend code';
+                return;
+            }
+            resendBtn.disabled = true;
+            resendBtn.textContent = `Resend code in ${remaining}s`;
+            remaining -= 1;
+        };
+        tick();
+        resendTimer = setInterval(tick, 1000);
+    }
+
+    function startExpiryCountdown(expiresAt) {
+        clearInterval(expiryTimer);
+        const end = new Date(expiresAt).getTime();
+        const tick = () => {
+            const left = Math.round((end - Date.now()) / 1000);
+            if (left <= 0) {
+                clearInterval(expiryTimer);
+                otpExpiry.textContent = 'This code has expired. Request a new one.';
+                otpExpiry.classList.add('text-red-600');
+                return;
+            }
+            const m = Math.floor(left / 60);
+            const s = String(left % 60).padStart(2, '0');
+            otpExpiry.textContent = `Code expires in ${m}:${s}`;
+            otpExpiry.classList.remove('text-red-600');
+        };
+        tick();
+        expiryTimer = setInterval(tick, 1000);
+    }
+
+    function showOtpStep(challenge) {
+        challengeId = challenge.challenge_id;
+        otpEmailHint.textContent = challenge.email_hint;
+        form.classList.add('hidden');
+        registerPrompt.classList.add('hidden');
+        otpForm.classList.remove('hidden');
+        otpInput.value = '';
+        otpInput.focus();
+        startResendCountdown(challenge.resend_available_in);
+        startExpiryCountdown(challenge.expires_at);
+    }
+
+    function showPasswordStep() {
+        challengeId = null;
+        clearInterval(resendTimer);
+        clearInterval(expiryTimer);
+        otpForm.classList.add('hidden');
+        form.classList.remove('hidden');
+        registerPrompt.classList.remove('hidden');
+        form.password.value = '';
+        form.password.focus();
+    }
+
+    // ---- Step 1: password --------------------------------------------------
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
+        clearAlerts();
 
-        // Clear previous alerts
-        errorAlert.classList.add('hidden');
-        successAlert.classList.add('hidden');
-
-        // Get form data
         const formData = {
             username: form.username.value.trim(),
             password: form.password.value
         };
 
-        // Basic validation
         if (!formData.username || !formData.password) {
             showError('Please fill in all fields');
             return;
         }
+        if (formData.username.length < 3) {
+            showError('Username must be at least 3 characters');
+            return;
+        }
+        if (formData.password.length < 8) {
+            showError('Password must be at least 8 characters');
+            return;
+        }
 
-        // Show loading state on button
         const submitButton = form.querySelector('button[type="submit"]');
         const originalButtonText = submitButton.innerHTML;
         submitButton.disabled = true;
-        submitButton.innerHTML = '<svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Signing in...';
+        submitButton.innerHTML = spinner + ' Signing in...';
 
         try {
             const response = await fetch('/auth/login', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(formData)
             });
-
             const data = await response.json();
-
             if (!response.ok) {
-                throw new Error(data.detail || 'Login failed');
+                throw new Error(typeof data.detail === 'string' ? data.detail : 'Login failed');
             }
 
-            // Store tokens and user data
-            storeTokens(data);
-
-            // Handle remember me
             if (form.remember.checked) {
                 localStorage.setItem('remember_login', 'true');
                 localStorage.setItem('remembered_username', formData.username);
@@ -196,20 +314,96 @@ document.addEventListener('DOMContentLoaded', function() {
                 localStorage.removeItem('remembered_username');
             }
 
-            showSuccess('Login successful! Redirecting...');
-
-            // Redirect to dashboard
-            setTimeout(() => {
-                window.location.href = '/dashboard';
-            }, 1000);
-
+            showOtpStep(data);
+            showSuccess(data.message || 'We emailed you a verification code.');
         } catch (error) {
             showError(error.message || 'Invalid username or password');
-            
-            // Reset button state
+        } finally {
             submitButton.disabled = false;
             submitButton.innerHTML = originalButtonText;
         }
+    });
+
+    // ---- Step 2: emailed code ----------------------------------------------
+    otpInput.addEventListener('input', function() {
+        // digits only, max 6
+        this.value = this.value.replace(/\D/g, '').slice(0, 6);
+        otpFieldError.classList.add('hidden');
+        otpInput.classList.remove('border-red-500');
+    });
+
+    otpForm.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        clearAlerts();
+
+        const code = otpInput.value.trim();
+        if (!/^\d{6}$/.test(code)) {
+            otpFieldError.classList.remove('hidden');
+            otpInput.classList.add('border-red-500');
+            otpInput.focus();
+            return;
+        }
+
+        const originalText = verifyBtn.innerHTML;
+        verifyBtn.disabled = true;
+        verifyBtn.innerHTML = spinner + ' Verifying...';
+
+        try {
+            const response = await fetch('/auth/verify-otp', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ challenge_id: challengeId, otp: code })
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+                const detail = typeof data.detail === 'string' ? data.detail : 'Verification failed';
+                // 429 (locked) or an invalidated/expired session: start over.
+                if (response.status === 429 || /sign in again/i.test(detail)) {
+                    showPasswordStep();
+                }
+                throw new Error(detail);
+            }
+
+            storeTokens(data);
+            clearInterval(resendTimer);
+            clearInterval(expiryTimer);
+            showSuccess('Login successful! Redirecting...');
+            setTimeout(() => { window.location.href = '/dashboard'; }, 800);
+        } catch (error) {
+            showError(error.message || 'Invalid verification code');
+            otpInput.select();
+            verifyBtn.disabled = false;
+            verifyBtn.innerHTML = originalText;
+        }
+    });
+
+    resendBtn.addEventListener('click', async function() {
+        clearAlerts();
+        resendBtn.disabled = true;
+        try {
+            const response = await fetch('/auth/resend-otp', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ challenge_id: challengeId })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                const detail = typeof data.detail === 'string' ? data.detail : 'Could not resend the code';
+                if (/sign in again/i.test(detail)) showPasswordStep();
+                throw new Error(detail);
+            }
+            showOtpStep(data);
+            showSuccess(data.message || 'A new code was sent.');
+        } catch (error) {
+            showError(error.message);
+            if (challengeId) startResendCountdown(5);
+        }
+    });
+
+    backBtn.addEventListener('click', function() {
+        clearAlerts();
+        showPasswordStep();
     });
 
     // Load remembered username if exists
@@ -220,7 +414,7 @@ document.addEventListener('DOMContentLoaded', function() {
             form.remember.checked = true;
         }
     }
-    
+
     // Add touch device enhancement for better mobile experience
     if ('ontouchstart' in document.documentElement) {
         document.querySelectorAll('input, button').forEach(el => {
