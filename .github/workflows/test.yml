@@ -60,17 +60,33 @@ jobs:
         env:
           DATABASE_URL: postgresql://user:password@localhost:5432/mytestdb
           TEST_DATABASE_URL: postgresql://user:password@localhost:5432/mytestdb
+          # No SMTP in CI: login codes go to a temporary outbox the tests read.
+          SMTP_HOST: ""
         run: |
           source venv/bin/activate
-          
+
           # 1) Unit tests
-          pytest tests/unit/ --junitxml=test-results/junit.xml
-          
-          # 2) Integration tests
-          pytest tests/integration/
-          
-          # 3) E2E or other tests
-          pytest tests/e2e/
+          pytest tests/unit/ --junitxml=test-results/unit.xml
+
+          # 2) Integration tests (routes + database + migrations)
+          pytest tests/integration/ --cov-append --junitxml=test-results/integration.xml
+
+          # 3) End-to-end tests (uvicorn server + Playwright browser)
+          pytest tests/e2e/ --cov-append --junitxml=test-results/e2e.xml
+
+          # Combined coverage of all three suites
+          coverage report --fail-under=95
+          coverage xml
+
+      - name: Upload test results and coverage
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: |
+            test-results/
+            coverage.xml
+            htmlcov/
 
   security:
     needs: test
