@@ -1,264 +1,180 @@
-# 📦 Project Setup
+# Calculations App: BREAD Operations with JWT Authentication
 
----
+A FastAPI application where registered users can **B**rowse, **R**ead, **E**dit, **A**dd, and **D**elete their own calculations (addition, subtraction, multiplication, division). It uses JWT authentication, PostgreSQL via SQLAlchemy, Jinja2 front-end pages, pytest with 100% coverage, Docker, and a GitHub Actions pipeline that tests, scans the image with Trivy, and deploys to Docker Hub.
 
-# 🧩 1. Install Homebrew (Mac Only)
+## Links
 
-> Skip this step if you're on Windows.
+- **GitHub repository:** [github.com/Chiraagrah/module14_is601](https://github.com/Chiraagrah/module14_is601)
+- **Docker Hub image:** [hub.docker.com/r/choreazam/601_module14](https://hub.docker.com/r/choreazam/601_module14)
+- **Reflection:** [REFLECTION.md](REFLECTION.md)
 
-Homebrew is a package manager for macOS.  
-You’ll use it to easily install Git, Python, Docker, etc.
+## Project contents
 
-**Install Homebrew:**
+| Area | Location |
+| --- | --- |
+| BREAD API endpoints (`/calculations`) and auth endpoints (`/auth/*`) | [app/main.py](app/main.py) |
+| Calculation models (polymorphic `Addition`, `Subtraction`, `Multiplication`, `Division`) | [app/models/calculation.py](app/models/calculation.py) |
+| User model (hashing, registration, authentication) | [app/models/user.py](app/models/user.py) |
+| Pydantic schemas | [app/schemas/](app/schemas/) |
+| JWT and auth dependencies | [app/auth/](app/auth/) |
+| Front-end pages | [templates/](templates/), [static/](static/) |
+| Unit, integration, and end-to-end tests | [tests/](tests/) |
+| GitHub Actions workflow (test, Trivy scan, deploy) | [.github/workflows/test.yml](.github/workflows/test.yml) |
 
-```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
+### BREAD endpoints
 
-**Verify Homebrew:**
+All `/calculations` routes require a `Bearer` token from `/auth/login`. Users can only see and change their own calculations.
 
-```bash
-brew --version
-```
+| Operation | Method and path | Front-end page |
+| --- | --- | --- |
+| Browse | `GET /calculations` | `/dashboard` |
+| Read | `GET /calculations/{id}` | `/dashboard/view/{id}` |
+| Edit | `PUT /calculations/{id}` | `/dashboard/edit/{id}` |
+| Add | `POST /calculations` | `/dashboard` |
+| Delete | `DELETE /calculations/{id}` | `/dashboard`, `/dashboard/view/{id}` |
 
-If you see a version number, you're good to go.
+## Run the application
 
----
+### Option 1: Docker Compose (recommended)
 
-# 🧩 2. Install and Configure Git
-
-## Install Git
-
-- **MacOS (using Homebrew)**
-
-```bash
-brew install git
-```
-
-- **Windows**
-
-Download and install [Git for Windows](https://git-scm.com/download/win).  
-Accept the default options during installation.
-
-**Verify Git:**
+Starts the app, PostgreSQL, and pgAdmin:
 
 ```bash
-git --version
+docker compose up --build
 ```
 
----
+- App: http://localhost:8000
+- API docs (Swagger): http://localhost:8000/docs
+- pgAdmin: http://localhost:5050
 
-## Configure Git Globals
-
-Set your name and email so Git tracks your commits properly:
+### Option 2: Pull the published image from Docker Hub
 
 ```bash
-git config --global user.name "Your Name"
-git config --global user.email "your_email@example.com"
+docker pull choreazam/601_module14:latest
 ```
 
-Confirm the settings:
+The container needs a PostgreSQL database. Point it at one with `DATABASE_URL`:
 
 ```bash
-git config --list
+docker run -p 8000:8000 -e DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:5432/fastapi_db choreazam/601_module14:latest
 ```
 
----
+Each deployment from GitHub Actions also publishes a commit-specific tag: `choreazam/601_module14:<commit-sha>`.
 
-## Generate SSH Keys and Connect to GitHub
+### Option 3: Run locally with Python
 
-> Only do this once per machine.
-
-1. Generate a new SSH key:
+Requires Python 3.15 (the version used by the Dockerfile and CI).
 
 ```bash
-ssh-keygen -t ed25519 -C "your_email@example.com"
+python3.15 -m venv venv
 ```
-
-(Press Enter at all prompts.)
-
-2. Start the SSH agent:
 
 ```bash
-eval "$(ssh-agent -s)"
+source venv/bin/activate
 ```
-
-3. Add the SSH private key to the agent:
-
-```bash
-ssh-add ~/.ssh/id_ed25519
-```
-
-4. Copy your SSH public key:
-
-- **Mac/Linux:**
-
-```bash
-cat ~/.ssh/id_ed25519.pub | pbcopy
-```
-
-- **Windows (Git Bash):**
-
-```bash
-cat ~/.ssh/id_ed25519.pub | clip
-```
-
-5. Add the key to your GitHub account:
-   - Go to [GitHub SSH Settings](https://github.com/settings/keys)
-   - Click **New SSH Key**, paste the key, save.
-
-6. Test the connection:
-
-```bash
-ssh -T git@github.com
-```
-
-You should see a success message.
-
----
-
-# 🧩 3. Clone the Repository
-
-Now you can safely clone the course project:
-
-```bash
-git clone <repository-url>
-cd <repository-directory>
-```
-
----
-
-# 🛠️ 4. Install Python 3.10+
-
-## Install Python
-
-- **MacOS (Homebrew)**
-
-```bash
-brew install python
-```
-
-- **Windows**
-
-Download and install [Python for Windows](https://www.python.org/downloads/).  
-✅ Make sure you **check the box** `Add Python to PATH` during setup.
-
-**Verify Python:**
-
-```bash
-python3 --version
-```
-or
-```bash
-python --version
-```
-
----
-
-## Create and Activate a Virtual Environment
-
-(Optional but recommended)
-
-```bash
-python3 -m venv venv
-source venv/bin/activate   # Mac/Linux
-venv\Scripts\activate.bat  # Windows
-```
-
-### Install Required Packages
 
 ```bash
 pip install -r requirements.txt
 ```
 
----
-
-# 🐳 5. (Optional) Docker Setup
-
-> Skip if Docker isn't used in this module.
-
-## Install Docker
-
-- [Install Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/)
-- [Install Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/)
-
-## Build Docker Image
+Start PostgreSQL (for example, only the database service from Compose):
 
 ```bash
-docker build -t <image-name> .
+docker compose up -d db
 ```
-
-## Run Docker Container
 
 ```bash
-docker run -it --rm <image-name>
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
----
+The app connects to `postgresql://postgres:postgres@localhost:5432/fastapi_db` by default. Set `DATABASE_URL` to use a different database.
 
-# 🚀 6. Running the Project
+## Run the tests locally
 
-- **Without Docker**:
+The tests need PostgreSQL running (`docker compose up -d db`) and the virtual environment activated.
+
+Run the full suite with a coverage report (configured in [pytest.ini](pytest.ini)):
 
 ```bash
-python main.py
+pytest
 ```
 
-(or update this if the main script is different.)
-
-- **With Docker**:
+Or run each suite on its own, the way CI does:
 
 ```bash
-docker run -it --rm <image-name>
+pytest tests/unit/
 ```
-
----
-
-# 📝 7. Submission Instructions
-
-After finishing your work:
 
 ```bash
-git add .
-git commit -m "Complete Module X"
-git push origin main
+pytest tests/integration/
 ```
 
-Then submit the GitHub repository link as instructed.
+```bash
+pytest tests/e2e/
+```
 
----
+The end-to-end tests start their own uvicorn server on a free port. Install the Playwright browser once before running browser-based tests:
 
-# 🔥 Useful Commands Cheat Sheet
+```bash
+playwright install --with-deps chromium
+```
 
-| Action                         | Command                                          |
-| ------------------------------- | ------------------------------------------------ |
-| Install Homebrew (Mac)          | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` |
-| Install Git                     | `brew install git` or Git for Windows installer |
-| Configure Git Global Username  | `git config --global user.name "Your Name"`      |
-| Configure Git Global Email     | `git config --global user.email "you@example.com"` |
-| Clone Repository                | `git clone <repo-url>`                          |
-| Create Virtual Environment     | `python3 -m venv venv`                           |
-| Activate Virtual Environment   | `source venv/bin/activate` / `venv\Scripts\activate.bat` |
-| Install Python Packages        | `pip install -r requirements.txt`               |
-| Build Docker Image              | `docker build -t <image-name> .`                |
-| Run Docker Container            | `docker run -it --rm <image-name>`               |
-| Push Code to GitHub             | `git add . && git commit -m "message" && git push` |
+Current result: **161 passed, 100% coverage** of the `app` package. An HTML coverage report is written to `htmlcov/index.html`.
 
----
+## CI/CD pipeline
 
-# 📋 Notes
+[.github/workflows/test.yml](.github/workflows/test.yml) runs on every push and pull request to `main`:
 
-- Install **Homebrew** first on Mac.
-- Install and configure **Git** and **SSH** before cloning.
-- Use **Python 3.10+** and **virtual environments** for Python projects.
-- **Docker** is optional depending on the project.
+1. **test**: starts a PostgreSQL service, installs dependencies on Python 3.15, and runs the unit, integration, and end-to-end suites.
+2. **security**: builds the Docker image and scans it with Trivy, failing on any fixable CRITICAL or HIGH vulnerability.
+3. **deploy** (on `main` only): builds a multi-platform image and pushes it to Docker Hub as `choreazam/601_module14:latest` and `choreazam/601_module14:<commit-sha>`.
 
----
+The deploy job needs these GitHub repository secrets: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 
-# 📎 Quick Links
+## Screenshots
 
-- [Homebrew](https://brew.sh/)
-- [Git Downloads](https://git-scm.com/downloads)
-- [Python Downloads](https://www.python.org/downloads/)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [GitHub SSH Setup Guide](https://docs.github.com/en/authentication/connecting-to-github-with-ssh)
+### GitHub Actions workflow
+
+<!-- TODO: add a screenshot of a successful workflow run as docs/screenshots/github-actions-run.png -->
+![Successful GitHub Actions workflow run](docs/screenshots/github-actions-run.png)
+
+### Docker Hub deployment
+
+![Docker image pushed to Docker Hub as choreazam/601_module14:latest](docs/screenshots/docker-hub-push.png)
+
+### Application functionality
+
+**Home page**
+
+![Home page with Login and Register buttons](docs/screenshots/home-page.png)
+
+**Registration**: successful registration, and the error shown when the username or email is already taken.
+
+![Successful registration redirecting to login](docs/screenshots/register-success.png)
+
+![Registration rejected because the username or email already exists](docs/screenshots/register-duplicate-error.png)
+
+**Login**
+
+![Login page](docs/screenshots/login-page.png)
+
+**Add**: creating an addition of 5 and 10 on the dashboard.
+
+![Dashboard after adding a calculation, showing "Calculation complete: 15"](docs/screenshots/bread-add-calculation.png)
+
+**Read**: viewing a single calculation's details.
+
+![Calculation details page showing result 15 for 5 + 10](docs/screenshots/bread-read-calculation.png)
+
+**Edit**: changing the inputs to 5, 10, 13, -24 with a live result preview.
+
+![Edit page with updated inputs and a result preview of 4](docs/screenshots/bread-edit-calculation.png)
+
+**Browse**: the calculation history after the edit.
+
+![Dashboard history listing the updated calculation with result 4](docs/screenshots/bread-browse-after-edit.png)
+
+**Delete**: removing the calculation from the history.
+
+<!-- TODO: add a screenshot of the Delete operation as docs/screenshots/bread-delete-calculation.png -->
+![Dashboard after deleting the calculation](docs/screenshots/bread-delete-calculation.png)

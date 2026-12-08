@@ -1,3 +1,16 @@
+import os
+
+# --------------------------------------------------------------------------------------
+# Use a dedicated test database. This must run before any `app` import, because the
+# settings and engine are created at import time. The session teardown drops every
+# table, so pointing tests at the app's own database would wipe the running app's
+# data ("relation users does not exist"). The e2e uvicorn subprocess inherits this too.
+# --------------------------------------------------------------------------------------
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql://postgres:postgres@localhost:5432/fastapi_test_db",
+)
+
 import socket
 import sys
 import subprocess
