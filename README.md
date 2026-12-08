@@ -253,7 +253,9 @@ The deploy job needs the GitHub repository secrets `DOCKERHUB_USERNAME` and `DOC
 
 ### GitHub Actions workflow
 
-![GitHub Actions showing successful CI/CD workflow runs on main](docs/screenshots/github-actions-run.png)
+Successful CI/CD runs on `main` for the final project: tests (unit, integration, Playwright e2e), the Trivy scan, and the Docker Hub deploy.
+
+![GitHub Actions showing successful CI/CD runs of the final project on main](docs/screenshots/github-actions-run.png)
 
 ### Docker Hub deployment
 
