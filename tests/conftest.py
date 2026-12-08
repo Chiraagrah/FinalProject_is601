@@ -11,6 +11,16 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "postgresql://postgres:postgres@localhost:5432/fastapi_test_db",
 )
 
+# Two-step login emails: never use a real SMTP server in tests. Emails go to a
+# per-session outbox directory that the tests (and the e2e uvicorn subprocess,
+# which inherits this environment) share, so tests can read the emailed codes.
+import tempfile  # noqa: E402
+
+os.environ["SMTP_HOST"] = ""
+os.environ["EMAIL_OUTBOX_DIR"] = tempfile.mkdtemp(prefix="test-email-outbox-")
+os.environ.setdefault("OTP_RESEND_COOLDOWN_SECONDS", "2")
+os.environ.setdefault("BCRYPT_ROUNDS", "4")  # fast hashing in tests only
+
 import socket
 import sys
 import subprocess
@@ -230,9 +240,14 @@ def fastapi_server():
 # ======================================================================================
 # Playwright Fixtures for UI Testing
 # ======================================================================================
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def browser_context():
-    """Provide a Playwright browser context for UI tests (session-scoped)."""
+    """
+    Provide a Playwright browser for UI tests (module-scoped).
+
+    Playwright's sync API keeps an asyncio loop running while it is open, which
+    breaks asyncio.run() in later tests, so it is closed after each UI module.
+    """
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             headless=True,

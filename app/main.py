@@ -3,7 +3,7 @@ FastAPI Main Application Module
 
 This module defines the main FastAPI application, including:
 - Application initialization and configuration
-- API endpoints for user authentication
+- API endpoints for user authentication with email two-step verification (OTP)
 - API endpoints for calculation management (BREAD operations)
 - Web routes for HTML templates
 - Database table creation on startup
@@ -16,14 +16,14 @@ The application follows a RESTful API design with proper separation of concerns:
 """
 
 from contextlib import asynccontextmanager  # Used for startup/shutdown events
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from uuid import UUID  # For type validation of UUIDs in path parameters
 from typing import List
 
 # FastAPI imports
-from fastapi import Body, FastAPI, Depends, HTTPException, status, Request, Form
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi import FastAPI, Depends, HTTPException, status, Request
+from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles  # For serving static files (CSS, JS)
 from fastapi.templating import Jinja2Templates  # For HTML templates
 
@@ -33,11 +33,22 @@ import uvicorn  # ASGI server for running FastAPI apps
 
 # Application imports
 from app.auth.dependencies import get_current_active_user  # Authentication dependency
+from app.auth.otp import (
+    OTPError,
+    create_login_challenge,
+    mask_email,
+    resend_login_challenge,
+    send_login_otp_email,
+    verify_login_challenge,
+)
+from app.core.config import settings
 from app.models.calculation import Calculation  # Database model for calculations
 from app.models.user import User  # Database model for users
 from app.schemas.calculation import CalculationBase, CalculationResponse, CalculationUpdate  # API request/response schemas
+from app.schemas.otp import LoginChallengeResponse, OTPResendRequest, OTPVerifyRequest
 from app.schemas.token import TokenResponse  # API token schema
 from app.schemas.user import UserCreate, UserResponse, UserLogin  # User schemas
+from app.services.email import EmailDeliveryError
 from app.database import Base, get_db, engine  # Database connection
 
 
@@ -184,7 +195,7 @@ def register(user_create: UserCreate, db: Session = Depends(get_db)):
     """
     Create a new user account.
     """
-    user_data = user_create.dict(exclude={"confirm_password"})
+    user_data = user_create.model_dump(exclude={"confirm_password"})
     try:
         user = User.register(db, user_data)
         db.commit()
@@ -196,31 +207,67 @@ def register(user_create: UserCreate, db: Session = Depends(get_db)):
 
 
 # ------------------------------------------------------------------------------
-# User Login Endpoints
+# User Login Endpoints (two-step: password, then emailed code)
 # ------------------------------------------------------------------------------
-@app.post("/auth/login", response_model=TokenResponse, tags=["auth"])
+def _challenge_response(otp, user: User, message: str) -> LoginChallengeResponse:
+    return LoginChallengeResponse(
+        otp_required=True,
+        challenge_id=otp.id,
+        email_hint=mask_email(user.email),
+        expires_at=otp.expires_at,
+        resend_available_in=settings.OTP_RESEND_COOLDOWN_SECONDS,
+        message=message,
+    )
+
+
+def _otp_http_error(exc: OTPError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/auth/login", response_model=LoginChallengeResponse, tags=["auth"])
 def login_json(user_login: UserLogin, db: Session = Depends(get_db)):
     """
-    Login with JSON payload (username & password).
-    Returns an access token, refresh token, and user info.
+    Step 1 of 2: check username/email and password.
+
+    On success no tokens are returned. A one-time code is emailed to the user
+    and the response contains a `challenge_id` to send to `/auth/verify-otp`.
     """
-    auth_result = User.authenticate(db, user_login.username, user_login.password)
-    if auth_result is None:
+    user = User.verify_credentials(db, user_login.username, user_login.password)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = auth_result["user"]
-    db.commit()  # commit the last_login update
+    otp, code = create_login_challenge(db, user)
+    try:
+        send_login_otp_email(user, code)
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    db.commit()
+    db.refresh(otp)
 
-    # Ensure expires_at is timezone-aware
-    expires_at = auth_result.get("expires_at")
-    if expires_at and expires_at.tzinfo is None:
+    return _challenge_response(otp, user, f"A verification code was sent to {mask_email(user.email)}")
+
+
+@app.post("/auth/verify-otp", response_model=TokenResponse, tags=["auth"])
+def verify_otp(payload: OTPVerifyRequest, db: Session = Depends(get_db)):
+    """
+    Step 2 of 2: verify the emailed code and receive the access/refresh tokens.
+    """
+    try:
+        user = verify_login_challenge(db, payload.challenge_id, payload.otp)
+    except OTPError as exc:
+        raise _otp_http_error(exc)
+
+    auth_result = User.issue_tokens(db, user)
+    db.commit()  # persists consumed_at + last_login
+
+    expires_at = auth_result["expires_at"]
+    if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    else:
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
     return TokenResponse(
         access_token=auth_result["access_token"],
@@ -236,24 +283,42 @@ def login_json(user_login: UserLogin, db: Session = Depends(get_db)):
         is_verified=user.is_verified
     )
 
-@app.post("/auth/token", tags=["auth"])
-def login_form(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    """
-    Login with form data (Swagger/UI).
-    Returns an access token.
-    """
-    auth_result = User.authenticate(db, form_data.username, form_data.password)
-    if auth_result is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
 
-    return {
-        "access_token": auth_result["access_token"],
-        "token_type": "bearer"
-    }
+@app.post("/auth/resend-otp", response_model=LoginChallengeResponse, tags=["auth"])
+def resend_otp(payload: OTPResendRequest, db: Session = Depends(get_db)):
+    """
+    Send a new code for a pending login (rate limited and capped).
+    """
+    try:
+        otp, code = resend_login_challenge(db, payload.challenge_id)
+    except OTPError as exc:
+        raise _otp_http_error(exc)
+
+    user = otp.user
+    try:
+        send_login_otp_email(user, code)
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    db.commit()
+    db.refresh(otp)
+
+    return _challenge_response(otp, user, f"A new verification code was sent to {mask_email(user.email)}")
+
+
+@app.post("/auth/token", tags=["auth"])
+def login_form(form_data: OAuth2PasswordRequestForm = Depends()):
+    """
+    OAuth2 password-form login (used by Swagger's Authorize dialog).
+
+    Disabled: a password alone is not enough because every login needs the
+    emailed code. Use `/auth/login` then `/auth/verify-otp`, and paste the
+    returned `access_token` into the Authorize dialog.
+    """
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Two-step verification is required. Use /auth/login, then /auth/verify-otp.",
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -361,7 +426,7 @@ def update_calculation(
         calculation.inputs = calculation_update.inputs
         calculation.result = calculation.get_result()
 
-    calculation.updated_at = datetime.utcnow()
+    calculation.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     db.refresh(calculation)
     return calculation
