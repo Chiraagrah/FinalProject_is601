@@ -1,4 +1,4 @@
-# Calculations App: BREAD Operations with JWT Authentication
+# Calculations App: Module 14
 
 A FastAPI application where registered users can **B**rowse, **R**ead, **E**dit, **A**dd, and **D**elete their own calculations (addition, subtraction, multiplication, division). It uses JWT authentication, PostgreSQL via SQLAlchemy, Jinja2 front-end pages, pytest with 100% coverage, Docker, and a GitHub Actions pipeline that tests, scans the image with Trivy, and deploys to Docker Hub.
 
