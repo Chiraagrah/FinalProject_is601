@@ -1,105 +1,106 @@
+# tests/integration/test_dependencies.py
+"""Tests for the DB-backed authentication dependencies in app/auth/dependencies.py."""
+import uuid
+
 import pytest
-from unittest.mock import patch
 from fastapi import HTTPException, status
-from app.auth.dependencies import get_current_user, get_current_active_user
-from app.schemas.user import UserResponse
+from jose import jwt
+
+from app.auth.dependencies import decode_access_token, get_current_active_user, get_current_user
+from app.core.config import settings
 from app.models.user import User
-from uuid import uuid4
-from datetime import datetime, timezone
 
-# Sample user data dictionaries for testing
-sample_user_data = {
-    "id": uuid4(),
-    "username": "testuser",
-    "email": "test@example.com",
-    "first_name": "Test",
-    "last_name": "User",
-    "is_active": True,
-    "is_verified": True,
-    "created_at": datetime.utcnow(),
-    "updated_at": datetime.utcnow()
-}
 
-inactive_user_data = {
-    "id": uuid4(),
-    "username": "inactiveuser",
-    "email": "inactive@example.com",
-    "first_name": "Inactive",
-    "last_name": "User",
-    "is_active": False,
-    "is_verified": False,
-    "created_at": datetime.now(timezone.utc),
-    "updated_at": datetime.now(timezone.utc)
-}
+def _make_user(db_session, **overrides) -> User:
+    suffix = uuid.uuid4().hex[:8]
+    user = User(
+        first_name="Dep", last_name="Tester", email=f"dep_{suffix}@example.com",
+        username=f"dep_{suffix}", password=User.hash_password("SecurePass123!"),
+        **overrides,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
 
-# Fixture for mocking token verification
-@pytest.fixture
-def mock_verify_token():
-    with patch.object(User, 'verify_token') as mock:
-        yield mock
 
-# Test get_current_user with valid token and complete payload
-def test_get_current_user_valid_token_existing_user(mock_verify_token):
-    mock_verify_token.return_value = sample_user_data
+def _access_token_for(db_session, user) -> str:
+    return User.issue_tokens(db_session, user)["access_token"]
 
-    user_response = get_current_user(token="validtoken")
 
-    assert isinstance(user_response, UserResponse)
-    assert user_response.id == sample_user_data["id"]
-    assert user_response.username == sample_user_data["username"]
-    assert user_response.email == sample_user_data["email"]
-    assert user_response.first_name == sample_user_data["first_name"]
-    assert user_response.last_name == sample_user_data["last_name"]
-    assert user_response.is_active == sample_user_data["is_active"]
-    assert user_response.is_verified == sample_user_data["is_verified"]
-    assert user_response.created_at == sample_user_data["created_at"]
-    assert user_response.updated_at == sample_user_data["updated_at"]
+def test_valid_token_returns_db_user(db_session):
+    user = _make_user(db_session)
+    token = _access_token_for(db_session, user)
+    current = get_current_user(token=token, db=db_session)
+    assert current.id == user.id
+    assert current.username == user.username
 
-    mock_verify_token.assert_called_once_with("validtoken")
 
-# Test get_current_user with invalid token (returns None)
-def test_get_current_user_invalid_token(mock_verify_token):
-    mock_verify_token.return_value = None
+def test_garbage_token_is_rejected(db_session):
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token="not-a-jwt", db=db_session)
+    assert exc.value.status_code == status.HTTP_401_UNAUTHORIZED
+    assert exc.value.detail == "Could not validate credentials"
 
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_user(token="invalidtoken")
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
-    assert exc_info.value.detail == "Could not validate credentials"
+def test_refresh_token_cannot_be_used_as_access_token(db_session):
+    user = _make_user(db_session)
+    refresh = User.issue_tokens(db_session, user)["refresh_token"]
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=refresh, db=db_session)
+    assert exc.value.status_code == 401
 
-    mock_verify_token.assert_called_once_with("invalidtoken")
 
-# Test get_current_user with valid token but incomplete payload (simulate missing fields)
-def test_get_current_user_valid_token_incomplete_payload(mock_verify_token):
-    # Return an empty dict simulating missing required fields
-    mock_verify_token.return_value = {}
+def test_token_with_wrong_type_claim_is_rejected():
+    token = jwt.encode({"sub": str(uuid.uuid4()), "type": "refresh"},
+                       settings.JWT_SECRET_KEY, algorithm=settings.ALGORITHM)
+    with pytest.raises(HTTPException):
+        decode_access_token(token)
 
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_user(token="validtoken")
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
-    assert exc_info.value.detail == "Could not validate credentials"
+@pytest.mark.parametrize("sub", [None, "not-a-uuid"])
+def test_token_with_bad_subject_is_rejected(db_session, sub):
+    payload = {"type": "access"}
+    if sub is not None:
+        payload["sub"] = sub
+    token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.ALGORITHM)
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db_session)
+    assert exc.value.status_code == 401
 
-    mock_verify_token.assert_called_once_with("validtoken")
 
-# Test get_current_active_user with an active user
-def test_get_current_active_user_active(mock_verify_token):
-    mock_verify_token.return_value = sample_user_data
+def test_token_for_deleted_user_is_rejected(db_session):
+    user = _make_user(db_session)
+    token = _access_token_for(db_session, user)
+    db_session.delete(user)
+    db_session.commit()
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=token, db=db_session)
+    assert exc.value.status_code == 401
 
-    current_user = get_current_user(token="validtoken")
-    active_user = get_current_active_user(current_user=current_user)
 
-    assert isinstance(active_user, UserResponse)
-    assert active_user.is_active is True
+def test_token_issued_before_password_change_is_rejected(db_session):
+    user = _make_user(db_session)
+    old_token = _access_token_for(db_session, user)
+    user.change_password("SecurePass123!", "BrandNew456!")
+    db_session.commit()
 
-# Test get_current_active_user with an inactive user
-def test_get_current_active_user_inactive(mock_verify_token):
-    mock_verify_token.return_value = inactive_user_data
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(token=old_token, db=db_session)
+    assert "password change" in exc.value.detail
 
-    current_user = get_current_user(token="validtoken")
+    new_token = _access_token_for(db_session, user)
+    assert get_current_user(token=new_token, db=db_session).id == user.id
 
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_active_user(current_user=current_user)
 
-    assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
-    assert exc_info.value.detail == "Inactive user"
+def test_active_user_passes(db_session):
+    user = _make_user(db_session)
+    assert get_current_active_user(current_user=user) is user
+
+
+def test_inactive_user_is_rejected(db_session):
+    user = _make_user(db_session, is_active=False)
+    with pytest.raises(HTTPException) as exc:
+        get_current_active_user(current_user=user)
+    assert exc.value.status_code == status.HTTP_400_BAD_REQUEST
+    assert exc.value.detail == "Inactive user"

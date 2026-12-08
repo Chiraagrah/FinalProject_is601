@@ -1,6 +1,6 @@
 # app/auth/jwt.py
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, Union
+from typing import Any, Dict, Optional, Union
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 from fastapi import HTTPException, status, Depends
@@ -37,10 +37,14 @@ def get_password_hash(password: str) -> str:
 def create_token(
     user_id: Union[str, UUID],
     token_type: TokenType,
-    expires_delta: Optional[timedelta] = None
+    expires_delta: Optional[timedelta] = None,
+    extra_claims: Optional[Dict[str, Any]] = None
 ) -> str:
     """
     Create a JWT token (access or refresh).
+
+    ``extra_claims`` are merged into the payload (e.g. ``pwv``, the password
+    version used to revoke tokens after a password change).
     """
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
@@ -64,6 +68,8 @@ def create_token(
         "iat": datetime.now(timezone.utc),
         "jti": secrets.token_hex(16)
     }
+    if extra_claims:
+        to_encode = {**extra_claims, **to_encode}
 
     secret = (
         settings.JWT_SECRET_KEY 
