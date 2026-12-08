@@ -5,6 +5,7 @@ This module defines the main FastAPI application, including:
 - Application initialization and configuration
 - API endpoints for user authentication with email two-step verification (OTP)
 - API endpoints for calculation management (BREAD operations)
+- A usage report endpoint (calculation statistics)
 - Web routes for HTML templates
 - Database table creation on startup
 
@@ -46,9 +47,11 @@ from app.models.calculation import Calculation  # Database model for calculation
 from app.models.user import User  # Database model for users
 from app.schemas.calculation import CalculationBase, CalculationResponse, CalculationUpdate  # API request/response schemas
 from app.schemas.otp import LoginChallengeResponse, OTPResendRequest, OTPVerifyRequest
+from app.schemas.report import CalculationSummary
 from app.schemas.token import TokenResponse  # API token schema
 from app.schemas.user import UserCreate, UserResponse, UserLogin  # User schemas
 from app.services.email import EmailDeliveryError
+from app.services.reports import compute_summary
 from app.database import Base, get_db, engine  # Database connection
 
 
@@ -322,6 +325,22 @@ def login_form(form_data: OAuth2PasswordRequestForm = Depends()):
 
 
 # ------------------------------------------------------------------------------
+# Reports Endpoint
+# ------------------------------------------------------------------------------
+@app.get("/reports/summary", response_model=CalculationSummary, tags=["reports"])
+def calculation_summary(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Usage statistics for the signed-in user's calculations: totals, counts per
+    operation, averages, result range, and the most recent calculations.
+    """
+    calculations = db.query(Calculation).filter(Calculation.user_id == current_user.id).all()
+    return compute_summary(calculations)
+
+
+# ------------------------------------------------------------------------------
 # Calculations Endpoints (BREAD)
 # ------------------------------------------------------------------------------
 # Create (Add) Calculation
@@ -370,7 +389,12 @@ def list_calculations(
     """
     List all calculations belonging to the current authenticated user.
     """
-    calculations = db.query(Calculation).filter(Calculation.user_id == current_user.id).all()
+    calculations = (
+        db.query(Calculation)
+        .filter(Calculation.user_id == current_user.id)
+        .order_by(Calculation.created_at.desc())
+        .all()
+    )
     return calculations
 
 

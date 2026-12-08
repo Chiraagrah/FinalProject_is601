@@ -195,3 +195,9 @@ def test_update_with_zero_divisor_returns_400(client, auth_headers):
     # the stored calculation is unchanged
     assert client.get(f"/calculations/{calc_id}", headers=auth_headers).json()["result"] == 5
 
+
+def test_list_is_newest_first(client, auth_headers):
+    first = client.post("/calculations", json={"type": "addition", "inputs": [1, 1]}, headers=auth_headers).json()
+    second = client.post("/calculations", json={"type": "addition", "inputs": [2, 2]}, headers=auth_headers).json()
+    ids = [c["id"] for c in client.get("/calculations", headers=auth_headers).json()]
+    assert ids.index(second["id"]) < ids.index(first["id"])
