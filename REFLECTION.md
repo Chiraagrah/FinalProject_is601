@@ -1,27 +1,38 @@
-# Reflection: Module 14 (BREAD Calculations with CI/CD)
+# Reflection: Final Project
 
 ## What I built
 
-This module extended the calculator API into a full BREAD (Browse, Read, Edit, Add, Delete) application. Authenticated users manage their own calculations through REST endpoints and matching front-end pages. The calculation model uses SQLAlchemy polymorphic inheritance, so each operation (`Addition`, `Subtraction`, `Multiplication`, `Division`) is its own subclass with its own `get_result()`, and a factory method picks the right one. Every calculation query filters on the current user's ID, so one user can never read, edit, or delete another user's data.
+I added four features to my calculator app: a profile page with password change, two new calculation types (power and modulus), a stats report on the dashboard, and two-step login. With two-step login, after you enter your password, the app emails you a 6-digit code, and you only get in after you enter that code.
 
-## Key experiences
+## Design decisions
 
-- **Separating validation layers.** Pydantic schemas reject bad input (wrong type, fewer than two numbers, dividing by zero) before it reaches the database. The models then repeat those checks for anything that bypasses the API. Seeing which layer caught which error made the value of defense in depth concrete.
-- **The front end and API are separate clients.** The Jinja pages are only shells; JavaScript calls the same `/calculations` endpoints that the tests and Swagger use, with the JWT stored on the client. Debugging a front-end issue usually meant checking the API response first.
-- **CI/CD as a gate.** The GitHub Actions workflow only deploys to Docker Hub after the tests pass and the Trivy image scan is clean, so a broken or vulnerable build never reaches the published image.
+- **Two-step login.** A stolen password alone is no longer enough to get into an account.
+- **The code is stored like a password.** I save only a hash of it, so someone who reads the database still can't use it.
+- **Limits on the code.** It expires in 5 minutes, works only once, and locks after 5 wrong tries. You can only ask for a new code every 30 seconds. Each rule blocks a different attack, like guessing the code or flooding someone's inbox.
+- **Changing your email needs your password.** Login codes go to your email. Without this check, someone with a stolen session could change the email and get every future code.
+- **Stats logic is separate from the route.** The math lives in its own function, which makes it easy to unit test.
 
-## Challenges and how I solved them
+## Bugs I found and fixed
 
-1. **Tests failing on a newer Python.** Login and registration returned 500 errors because the `aioredis` package imports `distutils`, which Python 3.12 removed. I replaced it with `redis.asyncio`, the maintained successor that ships inside the `redis` package. Password hashing also failed because passlib's `bcrypt` backend wasn't installed, so I added a compatible `bcrypt` version.
+1. **Old sessions still worked after a password change.** My first fix compared times, but token times only count whole seconds. A token made in the same second as the change stayed valid. I fixed it by putting a password version number in each token. When the password changes, the number changes, and old tokens stop working.
+2. **The login check never looked at the database.** It trusted the token and made up a placeholder user, so a deleted user's token still worked. Now it loads the real user on every request.
+3. **Editing a calculation to divide by zero crashed the server.** It now shows a clear error instead.
+4. **The register page and the server had different password rules.** The page didn't ask for a special character, but the server did, so users only found out after they submitted. Now both use the same rules.
 
-2. **Coverage stuck at 0% for `main.py`.** The end-to-end tests run the app in a separate uvicorn process, which coverage can't measure. I added in-process tests using FastAPI's `TestClient` that exercise every route and error branch (invalid IDs, missing calculations, bad credentials). I also used mocks for Redis and token verification to reach error paths that are hard to trigger for real. This took coverage from 43% to 100%.
+## Testing challenges
 
-3. **Unreachable validator lines.** Some validator branches (such as "at least two numbers") can never run through normal input, because the field-level constraint (`min_items=2`) rejects the data first. To cover them honestly, I called the validators directly on models built with `model_construct()` instead of deleting the defensive code.
+- **Testing email without a mail server.** In tests, emails are saved to a local file instead of being sent. The tests read the code from that file and log in like a real user.
+- **A test that failed only in the full run.** Each test file passed on its own, but running everything together failed. The Playwright browser stayed open and blocked another test file. Closing the browser after each file fixed it.
+- **Keeping 100% coverage.** This pushed me to test the error cases too, like wrong codes, expired codes, and the mail server failing.
 
-4. **Upgrading to Python 3.15 and the latest dependencies.** The Trivy scan in GitHub Actions failed on known CVEs in old packages, so I upgraded the base image and CI to Python 3.15 and re-pinned every dependency to the newest versions. That caused new breakages:
-   - SQLAlchemy 2.1 changed the default PostgreSQL driver from `psycopg2` to `psycopg` 3, so I switched to `psycopg[binary]`.
-   - Starlette 1.x expects `TemplateResponse(request=..., name=...)`, so I updated the page routes.
-   - I removed `gcc`, the `-dev` packages, and `curl` from the image, since every dependency now ships a prebuilt wheel. Fewer OS packages means fewer vulnerabilities to scan.
+## Database migrations
 
-5. **A Trivy false positive.** After the upgrades, Trivy still reported a setuptools CVE even though setuptools wasn't installed. The finding came from pip's own bundled package list (`pip/_vendor/bom.cdx.json`), and the vulnerable code isn't part of what pip ships. I excluded that one file in the workflow with `skip-files` rather than lowering the scan's severity threshold.
+My database tables already existed because the app used to create them at startup. A normal first migration would fail because the tables were already there. I wrote the migrations to skip anything that already exists. CI also runs `alembic check`, which fails if the models and migrations don't match.
 
+## CI/CD and Docker
+
+The pipeline runs the tests, scans the Docker image for security issues, and pushes to Docker Hub only if both pass. Email passwords come from environment variables, never from the code. The repo has an `.env.example` file but no real secrets.
+
+## Git
+
+I gave each feature its own branch and committed the tests together with the code. I also had to rewrite commits I had already pushed, which taught me to use `--force-with-lease`. It refuses to overwrite a branch if someone else pushed to it in the meantime.
