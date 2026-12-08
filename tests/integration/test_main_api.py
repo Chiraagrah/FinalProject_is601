@@ -53,7 +53,7 @@ def auth_headers(client) -> dict:
 # ------------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "path",
-    ["/", "/login", "/register", "/dashboard", "/dashboard/view/abc", "/dashboard/edit/abc"],
+    ["/", "/login", "/register", "/dashboard", "/dashboard/view/abc", "/dashboard/edit/abc", "/profile"],
 )
 def test_web_pages_render(client, path):
     resp = client.get(path)

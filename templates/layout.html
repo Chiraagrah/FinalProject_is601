@@ -58,8 +58,12 @@
           </a>
         </div>
   
-        <!-- Right side: user greeting & logout -->
+        <!-- Right side: navigation, user greeting & logout -->
         <div class="flex items-center space-x-4">
+          <nav id="layoutNav" class="hidden items-center space-x-1" aria-label="Main">
+            <a id="navDashboard" href="/dashboard" class="px-3 py-2 rounded-md text-sm font-medium text-blue-100 hover:text-white hover:bg-blue-600">Dashboard</a>
+            <a id="navProfile" href="/profile" class="px-3 py-2 rounded-md text-sm font-medium text-blue-100 hover:text-white hover:bg-blue-600">Profile</a>
+          </nav>
           <span id="layoutUserWelcome" class="text-sm font-medium text-white hidden md:block"></span>
           <button
             id="layoutLogoutBtn"
@@ -86,7 +90,7 @@
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <div class="flex flex-col md:flex-row justify-between items-center">
         <div class="mb-4 md:mb-0">
-          <p class="text-sm">&copy; 2025 Calculations App. All rights reserved.</p>
+          <p class="text-sm">&copy; 2026 Calculations App. All rights reserved.</p>
         </div>
         <div class="flex space-x-6">
           <a href="#" class="text-gray-300 hover:text-white transition-colors duration-200">
@@ -120,6 +124,23 @@
       if (token) {
         brandLink.href = '/dashboard';
       }
+    }
+
+    // Show navigation links when logged in, highlighting the current page
+    const nav = document.getElementById('layoutNav');
+    if (nav && localStorage.getItem('access_token')) {
+      nav.classList.remove('hidden');
+      nav.classList.add('flex');
+      nav.querySelectorAll('a').forEach(link => {
+        const path = window.location.pathname;
+        const active = link.getAttribute('href') === '/dashboard'
+          ? path.startsWith('/dashboard')
+          : path === link.getAttribute('href');
+        if (active) {
+          link.classList.add('bg-blue-800', 'text-white');
+          link.setAttribute('aria-current', 'page');
+        }
+      });
     }
 
     // Set user welcome message if logged in
@@ -194,13 +215,15 @@
       toast.className = `${bgColor} text-white px-4 py-3 rounded-lg shadow-lg flex items-center transform transition-all duration-300 opacity-0 translate-y-2`;
       toast.innerHTML = `
         ${icon}
-        <p class="text-sm font-medium">${message}</p>
+        <p class="text-sm font-medium"></p>
         <button class="ml-auto text-white hover:text-gray-200" aria-label="Close">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
           </svg>
         </button>
       `;
+
+      toast.querySelector('p').textContent = message;
 
       // Add to container
       const container = document.getElementById('toastContainer');
