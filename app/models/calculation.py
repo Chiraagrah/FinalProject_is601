@@ -11,10 +11,12 @@ It demonstrates several advanced patterns:
 4. Single Responsibility Principle - Each calculation type does one thing
 
 These models are designed for a calculator application that supports
-basic mathematical operations: addition, subtraction, multiplication, and division.
+mathematical operations: addition, subtraction, multiplication, division,
+exponentiation (power) and modulus.
 """
 
 from datetime import datetime
+import math
 import uuid
 from typing import List
 from sqlalchemy import Column, String, DateTime, ForeignKey, JSON, Float
@@ -178,6 +180,8 @@ class AbstractCalculation:
             'subtraction': Subtraction,
             'multiplication': Multiplication,
             'division': Division,
+            'power': Power,
+            'modulus': Modulus,
         }
         calculation_class = calculation_classes.get(calculation_type.lower())
         if not calculation_class:
@@ -353,4 +357,69 @@ class Division(Calculation):
             if value == 0:
                 raise ValueError("Cannot divide by zero.")
             result /= value
+        return result
+
+class Power(Calculation):
+    """
+    Exponentiation calculation subclass.
+
+    Applies exponents left to right (like a calculator's x^y key pressed repeatedly).
+    Examples:
+        [2, 3]    -> 2 ^ 3 = 8
+        [2, 3, 2] -> (2 ^ 3) ^ 2 = 64
+        [9, 0.5]  -> 3
+
+    Special case handling:
+        - 0 raised to a negative power raises a ValueError
+        - A negative base with a fractional exponent (complex result) raises a ValueError
+        - Results too large to store as a float raise a ValueError
+    """
+    __mapper_args__ = {"polymorphic_identity": "power"}
+
+    def get_result(self) -> float:
+        if not isinstance(self.inputs, list):
+            raise ValueError("Inputs must be a list of numbers.")
+        if len(self.inputs) < 2:
+            raise ValueError("Inputs must be a list with at least two numbers.")
+        result = float(self.inputs[0])
+        for exponent in self.inputs[1:]:
+            exponent = float(exponent)
+            if result == 0 and exponent < 0:
+                raise ValueError("Cannot raise zero to a negative power.")
+            if result < 0 and not exponent.is_integer():
+                raise ValueError("Cannot raise a negative number to a fractional power.")
+            try:
+                result = math.pow(result, exponent)
+            except OverflowError:
+                raise ValueError("Result is too large.")
+        if not math.isfinite(result):
+            raise ValueError("Result is too large.")
+        return result
+
+class Modulus(Calculation):
+    """
+    Modulus (remainder) calculation subclass.
+
+    Applies the remainder operation left to right, using Python's semantics
+    (the result has the same sign as the divisor).
+    Examples:
+        [10, 3]     -> 10 % 3 = 1
+        [100, 7, 3] -> (100 % 7) % 3 = 2 % 3 = 2
+        [-7, 3]     -> 2
+
+    Special case handling:
+        - Modulo by zero raises a ValueError
+    """
+    __mapper_args__ = {"polymorphic_identity": "modulus"}
+
+    def get_result(self) -> float:
+        if not isinstance(self.inputs, list):
+            raise ValueError("Inputs must be a list of numbers.")
+        if len(self.inputs) < 2:
+            raise ValueError("Inputs must be a list with at least two numbers.")
+        result = self.inputs[0]
+        for value in self.inputs[1:]:
+            if value == 0:
+                raise ValueError("Cannot perform modulus by zero.")
+            result = result % value
         return result

@@ -12,12 +12,15 @@ Functions:
 - subtract(a: Union[int, float], b: Union[int, float]) -> Union[int, float]: Returns the difference when b is subtracted from a.
 - multiply(a: Union[int, float], b: Union[int, float]) -> Union[int, float]: Returns the product of a and b.
 - divide(a: Union[int, float], b: Union[int, float]) -> float: Returns the quotient when a is divided by b. Raises ValueError if b is zero.
+- power(a, b) -> float: Returns a raised to the power b. Raises ValueError for undefined/complex/overflowing results.
+- modulus(a, b) -> Number: Returns the remainder of a divided by b. Raises ValueError if b is zero.
 
 Usage:
 These functions can be imported and used in other modules or integrated into APIs
 to perform arithmetic operations based on user input.
 """
 
+import math
 from typing import Union  # Import Union for type hinting multiple possible types
 
 # Define a type alias for numbers that can be either int or float
@@ -118,3 +121,44 @@ def divide(a: Number, b: Number) -> float:
     # Perform division of a by b and return the result as a float
     result = a / b
     return result
+
+def power(a: Number, b: Number) -> float:
+    """
+    Raise a to the power b and return the result.
+
+    Raises:
+    - ValueError: If a is 0 and b is negative, if a is negative and b is
+      fractional (complex result), or if the result overflows.
+
+    Example:
+    >>> power(2, 3)
+    8.0
+    >>> power(9, 0.5)
+    3.0
+    """
+    if a == 0 and b < 0:
+        raise ValueError("Cannot raise zero to a negative power!")
+    if a < 0 and not float(b).is_integer():
+        raise ValueError("Cannot raise a negative number to a fractional power!")
+    try:
+        result = math.pow(a, b)
+    except OverflowError:
+        raise ValueError("Result is too large!")
+    return result
+
+def modulus(a: Number, b: Number) -> Number:
+    """
+    Return the remainder of a divided by b (sign follows the divisor).
+
+    Raises:
+    - ValueError: If b is zero.
+
+    Example:
+    >>> modulus(10, 3)
+    1
+    >>> modulus(-7, 3)
+    2
+    """
+    if b == 0:
+        raise ValueError("Cannot perform modulus by zero!")
+    return a % b

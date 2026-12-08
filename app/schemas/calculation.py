@@ -36,6 +36,8 @@ class CalculationType(str, Enum):
     SUBTRACTION = "subtraction"
     MULTIPLICATION = "multiplication"
     DIVISION = "division"
+    POWER = "power"
+    MODULUS = "modulus"
 
 class CalculationBase(BaseModel):
     """
@@ -49,7 +51,7 @@ class CalculationBase(BaseModel):
     """
     type: CalculationType = Field(
         ...,  # The ... means this field is required
-        description="Type of calculation (addition, subtraction, multiplication, division)",
+        description="Type of calculation (addition, subtraction, multiplication, division, power, modulus)",
         example="addition"
     )
     inputs: List[float] = Field(
@@ -116,7 +118,8 @@ class CalculationBase(BaseModel):
         This validator runs after the model is created and performs
         business logic validation:
         1. Ensures there are at least 2 numbers for any calculation
-        2. For division, ensures that no divisor is zero
+        2. For division and modulus, ensures that no divisor is zero
+        3. For power, rejects 0 raised to a negative exponent
         
         Returns:
             CalculationBase: The validated model
@@ -130,6 +133,12 @@ class CalculationBase(BaseModel):
             # Prevent division by zero (skip the first value as numerator)
             if any(x == 0 for x in self.inputs[1:]):
                 raise ValueError("Cannot divide by zero")
+        if self.type == CalculationType.MODULUS:
+            if any(x == 0 for x in self.inputs[1:]):
+                raise ValueError("Cannot perform modulus by zero")
+        if self.type == CalculationType.POWER:
+            if self.inputs[0] == 0 and self.inputs[1] < 0:
+                raise ValueError("Cannot raise zero to a negative power")
         return self
 
     model_config = ConfigDict(
@@ -140,7 +149,9 @@ class CalculationBase(BaseModel):
         json_schema_extra={
             "examples": [
                 {"type": "addition", "inputs": [10.5, 3, 2]},
-                {"type": "division", "inputs": [100, 2]}
+                {"type": "division", "inputs": [100, 2]},
+                {"type": "power", "inputs": [2, 10]},
+                {"type": "modulus", "inputs": [17, 5]}
             ]
         }
     )
