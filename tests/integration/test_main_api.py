@@ -185,3 +185,13 @@ def test_calculation_missing_returns_404(client, auth_headers, method):
     resp = getattr(client, method)(f"/calculations/{uuid.uuid4()}", **kwargs)
     assert resp.status_code == 404
 
+
+def test_update_with_zero_divisor_returns_400(client, auth_headers):
+    created = client.post("/calculations", json={"type": "division", "inputs": [10, 2]}, headers=auth_headers)
+    calc_id = created.json()["id"]
+    resp = client.put(f"/calculations/{calc_id}", json={"inputs": [10, 0]}, headers=auth_headers)
+    assert resp.status_code == 400
+    assert "divide by zero" in resp.json()["detail"]
+    # the stored calculation is unchanged
+    assert client.get(f"/calculations/{calc_id}", headers=auth_headers).json()["result"] == 5
+

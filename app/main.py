@@ -424,7 +424,11 @@ def update_calculation(
 
     if calculation_update.inputs is not None:
         calculation.inputs = calculation_update.inputs
-        calculation.result = calculation.get_result()
+        try:
+            calculation.result = calculation.get_result()
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     calculation.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
