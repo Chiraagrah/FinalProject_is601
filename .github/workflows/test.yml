@@ -79,6 +79,9 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: 'CRITICAL,HIGH'
+          # pip's vendored SBOM lists the pkg_resources it bundles from setuptools 70.3.0;
+          # CVE-2025-47273 is in setuptools' PackageIndex, which pip does not ship.
+          skip-files: '/usr/local/lib/python3.15/site-packages/pip/_vendor/bom.cdx.json'
   
   deploy:
     needs: security

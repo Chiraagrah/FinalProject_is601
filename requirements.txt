@@ -26,7 +26,8 @@ packaging==26.4
 passlib==1.9.6
 playwright==1.65.3
 pluggy==1.7.0
-psycopg2-binary==2.9.13
+psycopg==3.3.9
+psycopg-binary==3.3.9
 pyasn1==0.6.5
 pycparser==3.12
 pydantic==2.14.4
