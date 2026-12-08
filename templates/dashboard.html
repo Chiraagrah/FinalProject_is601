@@ -54,7 +54,10 @@
           <option value="subtraction">Subtraction</option>
           <option value="multiplication">Multiplication</option>
           <option value="division">Division</option>
+          <option value="power">Power (exponent)</option>
+          <option value="modulus">Modulus (remainder)</option>
         </select>
+        <p id="calcTypeHint" class="mt-1 text-xs text-gray-500"></p>
       </div>
       <!-- Inputs -->
       <div>
@@ -213,6 +216,57 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Scroll to the success message if not visible
     successAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // FastAPI returns validation errors (422) as a list of {msg, ...} objects.
+  function errorDetail(data, fallback) {
+    if (!data || data.detail === undefined) return fallback;
+    if (typeof data.detail === 'string') return data.detail;
+    if (Array.isArray(data.detail)) {
+      return data.detail.map(d => (d.msg || '').replace(/^Value error, /, '')).join('; ') || fallback;
+    }
+    return fallback;
+  }
+
+  // ---- Operation hints & client-side validation -----------------------------
+  const typeHints = {
+    addition: 'Adds all numbers: 1, 2, 3 → 6',
+    subtraction: 'Subtracts left to right: 10, 3, 2 → 5',
+    multiplication: 'Multiplies all numbers: 2, 3, 4 → 24',
+    division: 'Divides left to right: 100, 2, 5 → 10 (no zero divisors)',
+    power: 'Raises to a power left to right: 2, 3 → 8; 2, 3, 2 → 64',
+    modulus: 'Remainder left to right: 17, 5 → 2 (no zero divisors)'
+  };
+  const calcTypeSelect = document.getElementById('calcType');
+  const calcTypeHint = document.getElementById('calcTypeHint');
+  function updateTypeHint() {
+    calcTypeHint.textContent = typeHints[calcTypeSelect.value] || '';
+  }
+  calcTypeSelect.addEventListener('change', updateTypeHint);
+  updateTypeHint();
+
+  // Returns an error message, or null if the inputs are valid for the type.
+  function validateInputs(type, inputs) {
+    if (inputs.length < 2) {
+      return 'Please enter at least two valid numbers, separated by commas';
+    }
+    const rest = inputs.slice(1);
+    if (type === 'division' && rest.some(v => v === 0)) {
+      return 'Cannot divide by zero';
+    }
+    if (type === 'modulus' && rest.some(v => v === 0)) {
+      return 'Cannot perform modulus by zero';
+    }
+    if (type === 'power') {
+      let base = inputs[0];
+      for (const exp of rest) {
+        if (base === 0 && exp < 0) return 'Cannot raise zero to a negative power';
+        if (base < 0 && !Number.isInteger(exp)) return 'Cannot raise a negative number to a fractional power';
+        base = Math.pow(base, exp);
+        if (!Number.isFinite(base)) return 'Result is too large';
+      }
+    }
+    return null;
   }
 
   // Load the calculations from the API
@@ -401,8 +455,9 @@ document.addEventListener('DOMContentLoaded', function() {
       .map(num => parseFloat(num.trim()))
       .filter(num => !isNaN(num));
 
-    if (inputs.length < 2) {
-      showError('Please enter at least two valid numbers, separated by commas');
+    const validationError = validateInputs(document.getElementById('calcType').value, inputs);
+    if (validationError) {
+      showError(validationError);
       
       // Highlight the input field with an error state
       const inputField = document.getElementById('calcInputs');
@@ -443,7 +498,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to create calculation');
+        throw new Error(errorDetail(errorData, 'Failed to create calculation'));
       }
       
       // Get the created calculation data
@@ -451,6 +506,7 @@ document.addEventListener('DOMContentLoaded', function() {
       
       showSuccess(`Calculation complete: ${result.result}`);
       form.reset();
+      updateTypeHint();
       loadCalculations();
       
       // Add a highlight effect to the table to draw attention to the new entry

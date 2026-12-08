@@ -294,6 +294,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         result = inputs.reduce((a, b, i) => i === 0 ? a : a / b, inputs[0]);
         break;
+      case 'power':
+        result = inputs[0];
+        for (const exp of inputs.slice(1)) {
+          if (result === 0 && exp < 0) return 'Cannot raise zero to a negative power';
+          if (result < 0 && !Number.isInteger(exp)) return 'Cannot raise a negative number to a fractional power';
+          result = Math.pow(result, exp);
+        }
+        if (!Number.isFinite(result)) return 'Result is too large';
+        break;
+      case 'modulus':
+        if (inputs.some((value, index) => index > 0 && value === 0)) {
+          return 'Cannot perform modulus by zero';
+        }
+        // Python-style modulus: the result takes the sign of the divisor
+        result = inputs.slice(1).reduce((a, b) => ((a % b) + b) % b, inputs[0]);
+        break;
       default:
         return 'Unknown operation';
     }
@@ -329,6 +345,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         break;
       case 'division':
         operator = '÷';
+        break;
+      case 'power':
+        operator = '^';
+        break;
+      case 'modulus':
+        operator = 'mod';
         break;
       default:
         operator = '?';
@@ -458,9 +480,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     
-    // Check for division by zero
-    if (calcTypeInput.value === 'division' && newInputs.some((value, index) => index > 0 && value === 0)) {
-      showError('Division by zero is not allowed.');
+    // Operation-specific checks (zero divisors, invalid powers): the preview
+    // function returns a message string when the inputs can't be computed.
+    const check = calculatePreview(calcTypeInput.value, newInputs);
+    if (typeof check === 'string') {
+      showError(check);
       return;
     }
 
@@ -489,7 +513,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         
         // Try to parse any error message from the API
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Failed to update calculation');
+        const detail = typeof errorData.detail === 'string'
+          ? errorData.detail
+          : (Array.isArray(errorData.detail) ? errorData.detail.map(d => d.msg).join('; ') : null);
+        throw new Error(detail || 'Failed to update calculation');
       }
       
       // Get the updated calculation
