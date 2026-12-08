@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models.calculation import Calculation
 from app.models.user import User
+from tests.helpers import auth_header, login_with_otp
 
 PASSWORD = "SecurePass123!"
 
@@ -43,9 +44,8 @@ def _register(client) -> dict:
 @pytest.fixture
 def auth_headers(client) -> dict:
     user = _register(client)
-    resp = client.post("/auth/login", json={"username": user["username"], "password": PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    tokens = login_with_otp(client.post, user["username"], PASSWORD, user["email"])
+    return auth_header(tokens)
 
 
 # ------------------------------------------------------------------------------
@@ -75,30 +75,37 @@ def test_register_duplicate_returns_400(client):
     assert "already exists" in resp.json()["detail"]
 
 
-def test_login_json_success(client):
+def test_login_json_returns_otp_challenge_not_tokens(client):
     user = _register(client)
     resp = client.post("/auth/login", json={"username": user["email"], "password": PASSWORD})
     assert resp.status_code == 200
     body = resp.json()
+    assert body["otp_required"] is True
+    assert body["challenge_id"]
+    assert body["email_hint"].endswith("@example.com") and "*" in body["email_hint"]
+    assert "access_token" not in body
+
+
+def test_full_two_step_login_returns_tokens(client):
+    user = _register(client)
+    body = login_with_otp(client.post, user["username"], PASSWORD, user["email"])
     assert body["token_type"] == "bearer"
     assert body["username"] == user["username"]
     assert body["access_token"] and body["refresh_token"]
 
 
-def test_login_json_naive_expiry_is_made_aware(client, monkeypatch):
+def test_verify_otp_naive_expiry_is_made_aware(client, monkeypatch):
     user = _register(client)
-    original = User.authenticate.__func__
+    original = User.issue_tokens.__func__
 
-    def fake_authenticate(cls, db, username, password):
-        result = original(cls, db, username, password)
+    def fake_issue_tokens(cls, db, u):
+        result = original(cls, db, u)
         result["expires_at"] = datetime.utcnow() + timedelta(minutes=30)  # naive
         return result
 
-    monkeypatch.setattr(User, "authenticate", classmethod(fake_authenticate))
-    resp = client.post("/auth/login", json={"username": user["username"], "password": PASSWORD})
-    assert resp.status_code == 200
-    expires_at = resp.json()["expires_at"]
-    assert expires_at.endswith("Z") or "+00:00" in expires_at
+    monkeypatch.setattr(User, "issue_tokens", classmethod(fake_issue_tokens))
+    body = login_with_otp(client.post, user["username"], PASSWORD, user["email"])
+    assert body["expires_at"].endswith("Z") or "+00:00" in body["expires_at"]
 
 
 def test_login_json_invalid_credentials(client):
@@ -106,14 +113,11 @@ def test_login_json_invalid_credentials(client):
     assert resp.status_code == 401
 
 
-def test_login_form_success_and_failure(client):
+def test_login_form_requires_two_step(client):
     user = _register(client)
-    ok = client.post("/auth/token", data={"username": user["username"], "password": PASSWORD})
-    assert ok.status_code == 200
-    assert ok.json()["token_type"] == "bearer"
-
-    bad = client.post("/auth/token", data={"username": user["username"], "password": "Wrong123!"})
-    assert bad.status_code == 401
+    resp = client.post("/auth/token", data={"username": user["username"], "password": PASSWORD})
+    assert resp.status_code == 403
+    assert "/auth/verify-otp" in resp.json()["detail"]
 
 
 # ------------------------------------------------------------------------------
@@ -180,3 +184,4 @@ def test_calculation_missing_returns_404(client, auth_headers, method):
         kwargs["json"] = {"inputs": [1, 2]}
     resp = getattr(client, method)(f"/calculations/{uuid.uuid4()}", **kwargs)
     assert resp.status_code == 404
+

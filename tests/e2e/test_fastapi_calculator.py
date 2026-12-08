@@ -5,6 +5,7 @@ import requests
 
 # Import the Calculation model for direct model tests.
 from app.models.calculation import Calculation
+from tests.helpers import login_with_otp
 
 # ---------------------------------------------------------------------------
 # Helper Fixtures and Functions
@@ -26,19 +27,12 @@ def register_and_login(base_url: str, user_data: dict) -> dict:
     """
     Registers a new user and logs in, returning the token response data.
     """
-    reg_url = f"{base_url}/auth/register"
-    login_url = f"{base_url}/auth/login"
-    
-    reg_response = requests.post(reg_url, json=user_data)
+    reg_response = requests.post(f"{base_url}/auth/register", json=user_data)
     assert reg_response.status_code == 201, f"User registration failed: {reg_response.text}"
-    
-    login_payload = {
-        "username": user_data["username"],
-        "password": user_data["password"]
-    }
-    login_response = requests.post(login_url, json=login_payload)
-    assert login_response.status_code == 200, f"Login failed: {login_response.text}"
-    return login_response.json()
+
+    # Two-step login: password, then the code emailed to the (test) outbox
+    return login_with_otp(requests.post, user_data["username"], user_data["password"],
+                          user_data["email"], base_url=base_url)
 
 # ---------------------------------------------------------------------------
 # Health and Auth Endpoint Tests
@@ -88,15 +82,16 @@ def test_user_login(base_url: str):
     reg_response = requests.post(reg_url, json=test_user)
     assert reg_response.status_code == 201, f"User registration failed: {reg_response.text}"
     
-    # Login user
-    login_payload = {
-        "username": test_user["username"],
-        "password": test_user["password"]
-    }
-    login_response = requests.post(login_url, json=login_payload)
-    assert login_response.status_code == 200, f"Login failed: {login_response.text}"
-    
-    login_data = login_response.json()
+    # Step 1: password only returns a challenge, not tokens
+    step1 = requests.post(login_url, json={"username": test_user["username"],
+                                           "password": test_user["password"]})
+    assert step1.status_code == 200, f"Login failed: {step1.text}"
+    assert step1.json()["otp_required"] is True
+    assert "access_token" not in step1.json()
+
+    # Step 2: verify the emailed code
+    login_data = login_with_otp(requests.post, test_user["username"], test_user["password"],
+                                test_user["email"], base_url=base_url)
     required_fields = {
         "access_token": str,
         "refresh_token": str,

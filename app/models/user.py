@@ -201,30 +201,33 @@ class User(Base):
         return user
 
     @classmethod
-    def authenticate(cls, db, username_or_email: str, password: str):
+    def verify_credentials(cls, db, username_or_email: str, password: str):
         """
-        Authenticate a user by username/email and password.
-        
-        Args:
-            db: SQLAlchemy database session
-            username_or_email: Username or email to authenticate
-            password: Password to verify
-            
+        Look up a user by username or email and check the password.
+
+        This is step one of the two-step login: it does NOT issue tokens.
+
         Returns:
-            dict: Authentication result with tokens and user data, or None if authentication fails
+            User | None: The user if the credentials are valid and the account is active.
         """
         user = db.query(cls).filter(
             or_(cls.username == username_or_email, cls.email == username_or_email)
         ).first()
-
-        if not user or not user.verify_password(password):
+        if not user or not user.verify_password(password) or not user.is_active:
             return None
+        return user
 
-        # Update the last_login timestamp
+    @classmethod
+    def issue_tokens(cls, db, user: "User") -> dict:
+        """
+        Record the login and create access/refresh tokens for a verified user.
+
+        Returns:
+            dict: access_token, refresh_token, token_type, expires_at, user
+        """
         user.last_login = utcnow()
         db.flush()
 
-        # Generate tokens
         access_token = cls.create_access_token({"sub": str(user.id)})
         refresh_token = cls.create_refresh_token({"sub": str(user.id)})
         expires_at = utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -236,6 +239,20 @@ class User(Base):
             "expires_at": expires_at,
             "user": user
         }
+
+    @classmethod
+    def authenticate(cls, db, username_or_email: str, password: str):
+        """
+        Authenticate a user by username/email and password and issue tokens
+        in one step (used internally and by tests; the HTTP login adds OTP).
+        
+        Returns:
+            dict: Authentication result with tokens and user data, or None if authentication fails
+        """
+        user = cls.verify_credentials(db, username_or_email, password)
+        if user is None:
+            return None
+        return cls.issue_tokens(db, user)
 
     @classmethod
     def create_access_token(cls, data: dict) -> str:

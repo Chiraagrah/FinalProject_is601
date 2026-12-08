@@ -174,16 +174,7 @@ document.addEventListener('DOMContentLoaded', function() {
   const layoutWelcome = document.getElementById('layoutUserWelcome');
   if (layoutWelcome) layoutWelcome.textContent = `Welcome, ${username}!`;
 
-  // Attach logout logic
-  const layoutLogoutBtn = document.getElementById('layoutLogoutBtn');
-  if (layoutLogoutBtn) {
-    layoutLogoutBtn.addEventListener('click', () => {
-      if (confirm('Are you sure you want to logout?')) {
-        localStorage.clear();
-        window.location.href = '/login';
-      }
-    });
-  }
+  // Logout is handled globally in layout.html
 
   // Alert helper functions
   function showError(msg) {
@@ -238,7 +229,7 @@ document.addEventListener('DOMContentLoaded', function() {
       if (!response.ok) {
         if (response.status === 401) {
           localStorage.clear();
-          window.location.href = '/login';
+          window.location.href = '/login?reason=session_expired';
           return;
         }
         throw new Error('Failed to load calculations');
@@ -347,7 +338,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!delResp.ok) {
               if (delResp.status === 401) {
                 localStorage.clear();
-                window.location.href = '/login';
+                window.location.href = '/login?reason=session_expired';
                 return;
               }
               throw new Error('Failed to delete calculation');
@@ -447,7 +438,7 @@ document.addEventListener('DOMContentLoaded', function() {
       if (!response.ok) {
         if (response.status === 401) {
           localStorage.clear();
-          window.location.href = '/login';
+          window.location.href = '/login?reason=session_expired';
           return;
         }
         
