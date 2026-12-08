@@ -135,8 +135,9 @@ The deploy job needs these GitHub repository secrets: `DOCKERHUB_USERNAME` and `
 
 ### GitHub Actions workflow
 
-<!-- TODO: add a screenshot of a successful workflow run as docs/screenshots/github-actions-run.png -->
-![Successful GitHub Actions workflow run](docs/screenshots/github-actions-run.png)
+Successful CI/CD runs (tests, Trivy security scan, and Docker Hub deploy) on `main`:
+
+![GitHub Actions showing successful CI/CD workflow runs on main](docs/screenshots/github-actions-run.png)
 
 ### Docker Hub deployment
 
@@ -174,7 +175,10 @@ The deploy job needs these GitHub repository secrets: `DOCKERHUB_USERNAME` and `
 
 ![Dashboard history listing the updated calculation with result 4](docs/screenshots/bread-browse-after-edit.png)
 
-**Delete**: removing the calculation from the history.
+**Delete**: adding a calculation (10 + 20 + 40), confirming the delete, and the empty history afterwards.
 
-<!-- TODO: add a screenshot of the Delete operation as docs/screenshots/bread-delete-calculation.png -->
-![Dashboard after deleting the calculation](docs/screenshots/bread-delete-calculation.png)
+![Dashboard with a calculation of 10, 20, 40 and result 70 in the history](docs/screenshots/bread-delete-before.png)
+
+![Browser confirmation dialog asking to delete the calculation](docs/screenshots/bread-delete-confirm.png)
+
+![Dashboard showing "Calculation deleted successfully" and an empty history](docs/screenshots/bread-delete-calculation.png)
