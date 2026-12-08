@@ -47,6 +47,15 @@ jobs:
           pip install -r requirements.txt
           playwright install --with-deps chromium  # if you use Playwright for e2e tests
       
+      - name: Check Alembic migrations match the models
+        env:
+          DATABASE_URL: postgresql://user:password@localhost:5432/mytestdb
+        run: |
+          source venv/bin/activate
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+
       - name: Run tests
         env:
           DATABASE_URL: postgresql://user:password@localhost:5432/mytestdb
