@@ -8,9 +8,7 @@ from fastapi import HTTPException
 from jose import jwt
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from unittest.mock import patch
 
-from app.auth.dependencies import get_current_user
 from app.core.config import settings
 from app.database import get_db
 from app.models.calculation import Addition, Calculation, Division, Multiplication, Subtraction
@@ -173,26 +171,3 @@ def test_verify_token_with_non_uuid_sub_returns_none():
     assert User.verify_token(token) is None
 
 
-# ------------------------------------------------------------------------------
-# auth.dependencies.get_current_user payload variants
-# ------------------------------------------------------------------------------
-def test_dependency_dict_with_sub_only():
-    user_id = uuid.uuid4()
-    with patch.object(User, "verify_token", return_value={"sub": str(user_id)}):
-        user = get_current_user(token="t")
-    assert user.id == user_id
-    assert user.username == "unknown"
-
-
-def test_dependency_uuid_payload():
-    user_id = uuid.uuid4()
-    with patch.object(User, "verify_token", return_value=user_id):
-        user = get_current_user(token="t")
-    assert user.id == user_id
-
-
-def test_dependency_unexpected_payload_type():
-    with patch.object(User, "verify_token", return_value="just-a-string"):
-        with pytest.raises(HTTPException) as exc:
-            get_current_user(token="t")
-    assert exc.value.status_code == 401

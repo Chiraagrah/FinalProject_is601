@@ -4,6 +4,7 @@ FastAPI Main Application Module
 This module defines the main FastAPI application, including:
 - Application initialization and configuration
 - API endpoints for user authentication with email two-step verification (OTP)
+- API endpoints for the user's profile and password changes
 - API endpoints for calculation management (BREAD operations)
 - A usage report endpoint (calculation statistics)
 - Web routes for HTML templates
@@ -49,7 +50,14 @@ from app.schemas.calculation import CalculationBase, CalculationResponse, Calcul
 from app.schemas.otp import LoginChallengeResponse, OTPResendRequest, OTPVerifyRequest
 from app.schemas.report import CalculationSummary
 from app.schemas.token import TokenResponse  # API token schema
-from app.schemas.user import UserCreate, UserResponse, UserLogin  # User schemas
+from app.schemas.user import (  # User schemas
+    MessageResponse,
+    PasswordUpdate,
+    UserCreate,
+    UserLogin,
+    UserResponse,
+    UserUpdate,
+)
 from app.services.email import EmailDeliveryError
 from app.services.reports import compute_summary
 from app.database import Base, get_db, engine  # Database connection
@@ -174,6 +182,17 @@ def edit_calculation_page(request: Request, calc_id: str):
         HTMLResponse: Rendered template with calculation ID passed to frontend
     """
     return templates.TemplateResponse(request=request, name="edit_calculation.html", context={"calc_id": calc_id})
+
+
+@app.get("/profile", response_class=HTMLResponse, tags=["web"])
+def profile_page(request: Request):
+    """
+    Profile page.
+
+    Lets the signed-in user update their name, username and email,
+    and change their password. Data is loaded via the /users/me API.
+    """
+    return templates.TemplateResponse(request=request, name="profile.html")
 
 
 # ------------------------------------------------------------------------------
@@ -322,6 +341,73 @@ def login_form(form_data: OAuth2PasswordRequestForm = Depends()):
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Two-step verification is required. Use /auth/login, then /auth/verify-otp.",
     )
+
+
+# ------------------------------------------------------------------------------
+# Profile Endpoints
+# ------------------------------------------------------------------------------
+@app.get("/users/me", response_model=UserResponse, tags=["profile"])
+def read_profile(current_user: User = Depends(get_current_active_user)):
+    """Return the signed-in user's profile."""
+    return current_user
+
+
+@app.put("/users/me", response_model=UserResponse, tags=["profile"])
+def update_profile(
+    profile_update: UserUpdate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Update first/last name, username and email.
+
+    Changing the email requires `current_password`, because login codes are
+    sent there: a stolen session must not be able to redirect them.
+    """
+    changes = profile_update.model_dump(exclude_unset=True, exclude={"current_password"})
+    changes = {k: v for k, v in changes.items() if v is not None}
+
+    if "email" in changes and changes["email"].lower() != current_user.email.lower():
+        if not profile_update.current_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is required to change your email address",
+            )
+        if not current_user.verify_password(profile_update.current_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect",
+            )
+
+    try:
+        current_user.update_profile(db, **changes)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+
+    db.refresh(current_user)
+    return current_user
+
+
+@app.post("/users/me/change-password", response_model=MessageResponse, tags=["profile"])
+def change_password(
+    password_update: PasswordUpdate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Change the password (stored as a new bcrypt hash).
+
+    Every existing session is signed out: tokens issued before the change
+    are rejected, so the user must log in again (with a new emailed code).
+    """
+    try:
+        current_user.change_password(password_update.current_password, password_update.new_password)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    db.commit()
+    return MessageResponse(message="Password updated successfully. Please sign in again.")
 
 
 # ------------------------------------------------------------------------------

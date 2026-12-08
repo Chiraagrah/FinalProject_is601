@@ -97,6 +97,11 @@ class User(Base):
     
     last_login = Column(DateTime(timezone=True), 
                         nullable=True)  # Track login activity
+
+    # Set whenever the password changes; access tokens issued before this
+    # moment are rejected, so a password change signs out every session.
+    password_changed_at = Column(DateTime(timezone=True),
+                                 nullable=True)
     
     # Relationships - one-to-many with Calculation model
     calculations = relationship("Calculation", 
@@ -127,6 +132,22 @@ class User(Base):
             setattr(self, key, value)
         self.updated_at = utcnow()
         return self
+
+    @property
+    def password_version(self) -> int:
+        """
+        Integer stamp of the last password change (0 if never changed).
+
+        Embedded in access tokens as the ``pwv`` claim; a token whose stamp does
+        not match the user's current one was issued before a password change.
+        """
+        if self.password_changed_at is None:
+            return 0
+        changed = self.password_changed_at
+        if changed.tzinfo is None:
+            changed = changed.replace(tzinfo=timezone.utc)
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return (changed - epoch) // timedelta(microseconds=1)  # exact integer math
 
     @property
     def hashed_password(self):
@@ -228,8 +249,9 @@ class User(Base):
         user.last_login = utcnow()
         db.flush()
 
-        access_token = cls.create_access_token({"sub": str(user.id)})
-        refresh_token = cls.create_refresh_token({"sub": str(user.id)})
+        claims = {"sub": str(user.id), "pwv": user.password_version}
+        access_token = cls.create_access_token(claims)
+        refresh_token = cls.create_refresh_token(claims)
         expires_at = utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
         return {
@@ -254,6 +276,48 @@ class User(Base):
             return None
         return cls.issue_tokens(db, user)
 
+    def update_profile(self, db, **changes) -> "User":
+        """
+        Update profile fields (first_name, last_name, username, email).
+
+        Raises:
+            ValueError: If the new username or email belongs to another user.
+        """
+        allowed = {"first_name", "last_name", "username", "email"}
+        changes = {k: v for k, v in changes.items() if k in allowed and v is not None}
+
+        conflicts = []
+        if "username" in changes and changes["username"] != self.username:
+            conflicts.append(type(self).username == changes["username"])
+        if "email" in changes and changes["email"] != self.email:
+            conflicts.append(type(self).email == changes["email"])
+        if conflicts:
+            existing = db.query(type(self)).filter(
+                or_(*conflicts), type(self).id != self.id
+            ).first()
+            if existing:
+                raise ValueError("Username or email already exists")
+
+        return self.update(**changes)
+
+    def change_password(self, current_password: str, new_password: str) -> "User":
+        """
+        Change the password after confirming the current one.
+
+        Raises:
+            ValueError: If the current password is wrong or the new one is the same.
+        """
+        if not self.verify_password(current_password):
+            raise ValueError("Current password is incorrect")
+        if self.verify_password(new_password):
+            raise ValueError("New password must be different from current password")
+        self.password = self.hash_password(new_password)
+        # Tokens carry the password version they were issued for (see
+        # password_version); changing this invalidates every older token.
+        self.password_changed_at = utcnow()
+        self.updated_at = utcnow()
+        return self
+
     @classmethod
     def create_access_token(cls, data: dict) -> str:
         """
@@ -267,7 +331,8 @@ class User(Base):
         """
         from app.auth.jwt import create_token
         from app.schemas.token import TokenType
-        return create_token(data["sub"], TokenType.ACCESS)
+        extra = {"pwv": data["pwv"]} if "pwv" in data else None
+        return create_token(data["sub"], TokenType.ACCESS, extra_claims=extra)
 
     @classmethod
     def create_refresh_token(cls, data: dict) -> str:
@@ -282,7 +347,8 @@ class User(Base):
         """
         from app.auth.jwt import create_token
         from app.schemas.token import TokenType
-        return create_token(data["sub"], TokenType.REFRESH)
+        extra = {"pwv": data["pwv"]} if "pwv" in data else None
+        return create_token(data["sub"], TokenType.REFRESH, extra_claims=extra)
 
     @classmethod
     def verify_token(cls, token: str):
